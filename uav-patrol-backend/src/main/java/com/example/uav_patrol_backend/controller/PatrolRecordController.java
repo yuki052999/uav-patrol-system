@@ -1,5 +1,6 @@
 package com.example.uav_patrol_backend.controller;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.uav_patrol_backend.common.Result;
 import com.example.uav_patrol_backend.entity.PatrolRecord;
 import com.example.uav_patrol_backend.service.IPatrolRecordService;
@@ -8,31 +9,38 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-@RestController // 告诉 Spring，这是一个专门用来接客（收发 JSON 数据）的前台
-@RequestMapping("/patrol") // 设定这个前台的专属门牌号：/patrol
+@RestController
+@RequestMapping("/patrol")
 public class PatrolRecordController {
 
-    @Autowired // 自动把刚才写好的 Service (后厨) 请过来帮忙
+    @Autowired
     private IPatrolRecordService patrolRecordService;
 
-    // 1. 🌟 新增一条巡检记录
     @PostMapping("/add")
     public Result<String> addRecord(@RequestBody PatrolRecord patrolRecord) {
-        patrolRecordService.save(patrolRecord); // 这一句代码，MyBatis-Plus 自动帮你生成了复杂的 INSERT SQL！
+        patrolRecordService.save(patrolRecord);
         return Result.success("新增巡检记录成功！");
     }
 
-    // 2. 🌟 查询所有的巡检记录
+    // 老接口：用于地图回放全量查询不变
     @GetMapping("/list")
-    public Result<List<PatrolRecord>> listRecords(@RequestParam(required = false) String routeName) {
-        if (routeName != null && !routeName.isEmpty()) {
-            // 如果带了搜索关键词，就走模糊查询
-            return Result.success(patrolRecordService.query().like("route_name", routeName).list());
-        }
+    public Result<List<PatrolRecord>> listRecords() {
         return Result.success(patrolRecordService.list());
     }
-    
-    // 3. 🌟 删除某条巡检记录（逻辑删除）
+
+    // 🌟 升级：为前端表格准备的【物理真分页】接口
+    @GetMapping("/page")
+    public Result<Page<PatrolRecord>> pageRecords(
+            @RequestParam(defaultValue = "1") Integer page,
+            @RequestParam(defaultValue = "10") Integer size,
+            @RequestParam(required = false) String routeName) {
+        Page<PatrolRecord> pageParam = new Page<>(page, size);
+        if (routeName != null && !routeName.isEmpty()) {
+            return Result.success(patrolRecordService.query().like("route_name", routeName).orderByDesc("id").page(pageParam));
+        }
+        return Result.success(patrolRecordService.query().orderByDesc("id").page(pageParam));
+    }
+
     @DeleteMapping("/delete/{id}")
     public Result<String> deleteRecord(@PathVariable Integer id) {
         patrolRecordService.removeById(id);

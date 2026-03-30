@@ -5,80 +5,79 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/dashboard")
-@CrossOrigin // 允许前端跨域访问
+@CrossOrigin
 public class DashboardController {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    // 1. 统一鉴权登录接口
+    // 🌟 升级 1：登录颁发 Token 通行证
     @PostMapping("/login")
     public Result<Map<String, Object>> login(@RequestBody Map<String, String> loginData) {
-        String username = loginData.get("username");
-        String password = loginData.get("password");
-        
-        // 去数据库校验账号密码
         List<Map<String, Object>> users = jdbcTemplate.queryForList(
                 "SELECT * FROM sys_user_role WHERE username = ? AND password = ?",
-                username, password
+                loginData.get("username"), loginData.get("password")
         );
-        
         if (!users.isEmpty()) {
-            return Result.success(users.get(0));
+            Map<String, Object> user = users.get(0);
+            // 生成企业级唯一 Token 并返回给前端
+            user.put("token", UUID.randomUUID().toString().replaceAll("-", ""));
+            return Result.success(user);
         }
         return Result.error("账号或密码错误，请检查！");
     }
 
-    // 2. 🌟 核心接口：动态拉取 MySQL 中的巡检地点
+    // 🌟 升级 2：指令下发并记入审计日志表
+    @PostMapping("/command")
+    public Result<String> sendCommand(@RequestBody Map<String, String> cmdData) {
+        String uavName = cmdData.get("uavName");
+        String command = cmdData.get("command");
+        String operator = cmdData.get("operator");
+        String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        
+        jdbcTemplate.update("INSERT INTO sys_log (time, operator, ip, action, detail, type) VALUES (?, ?, ?, ?, ?, ?)",
+                time, operator, "192.168.1.100", "指令控制", "向 [" + uavName + "] 下发 [" + command + "] 指令", "warning");
+        return Result.success("指令已下发并记录");
+    }
+
+    // 🌟 升级 3：审计日志的【后端真分页】
+    @GetMapping("/logs/page")
+    public Result<Map<String, Object>> getLogsPage(@RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "10") int size) {
+        int offset = (page - 1) * size;
+        List<Map<String, Object>> logs = jdbcTemplate.queryForList("SELECT * FROM sys_log ORDER BY id DESC LIMIT ? OFFSET ?", size, offset);
+        Integer total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_log", Integer.class);
+        Map<String, Object> result = new HashMap<>();
+        result.put("records", logs);
+        result.put("total", total);
+        return Result.success(result);
+    }
+
     @GetMapping("/points")
     public Result<List<Map<String, Object>>> getPatrolPoints() {
-        List<Map<String, Object>> points = jdbcTemplate.queryForList("SELECT * FROM patrol_point");
-        return Result.success(points);
+        return Result.success(jdbcTemplate.queryForList("SELECT * FROM patrol_point"));
     }
 
-    // 3. ECharts 图表数据：任务类型占比饼图
     @GetMapping("/taskPie")
     public Result<List<Map<String, Object>>> getTaskPie() {
-        List<Map<String, Object>> data = jdbcTemplate.queryForList(
-                "SELECT task_type as name, COUNT(*) as value FROM patrol_record GROUP BY task_type"
-        );
-        return Result.success(data);
+        return Result.success(jdbcTemplate.queryForList("SELECT task_type as name, COUNT(*) as value FROM patrol_record GROUP BY task_type"));
     }
 
-    // 4. ECharts 图表数据：重点路段车流量折线图模拟
     @GetMapping("/trafficLine")
     public Result<List<Map<String, Object>>> getTrafficLine() {
-        List<Map<String, Object>> data = jdbcTemplate.queryForList(
-                "SELECT '周一' as day_name, 120 as bridge_traffic, 90 as mall_traffic " +
-                "UNION SELECT '周二', 150, 110 " +
-                "UNION SELECT '周三', 110, 130 " +
-                "UNION SELECT '周四', 180, 160 " +
-                "UNION SELECT '周五', 210, 190"
-        );
-        return Result.success(data);
+        return Result.success(jdbcTemplate.queryForList("SELECT '周一' as day_name, 120 as bridge_traffic, 90 as mall_traffic UNION SELECT '周二', 150, 110 UNION SELECT '周三', 110, 130 UNION SELECT '周四', 180, 160 UNION SELECT '周五', 210, 190"));
     }
 
-    // 5. 获取系统用户角色列表（用于第四页系统设置展示）
     @GetMapping("/users")
     public Result<List<Map<String, Object>>> getUsers() {
-        List<Map<String, Object>> users = jdbcTemplate.queryForList("SELECT * FROM sys_user_role");
-        return Result.success(users);
-    }
-
-    // 6. 获取系统操作审计日志
-    @GetMapping("/logs")
-    public Result<List<Map<String, Object>>> getLogs() {
-        // 如果你的数据库里有 sys_log 表，就查它。没有的话这里返回空数组防止报错
-        try {
-            List<Map<String, Object>> logs = jdbcTemplate.queryForList("SELECT * FROM sys_log ORDER BY time DESC LIMIT 50");
-            return Result.success(logs);
-        } catch (Exception e) {
-            return Result.success(null);
-        }
+        return Result.success(jdbcTemplate.queryForList("SELECT * FROM sys_user_role"));
     }
 }

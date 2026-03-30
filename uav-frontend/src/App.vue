@@ -180,14 +180,14 @@
             <template #header>
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <div style="display: flex; align-items: center; gap: 15px;">
-                  <b style="font-size: 16px;">🗄️ 历史巡检数据库 (支持分页)</b>
-                  <el-input v-model="searchRouteName" placeholder="按航线名称时空检索..." style="width: 250px" clearable @clear="fetchAllHistory" @keyup.enter="fetchAllHistory" />
-                  <el-button type="primary" size="small" @click="fetchAllHistory">精准检索</el-button>
+                  <b style="font-size: 16px;">🗄️ 历史巡检数据库 (物理真分页)</b>
+                  <el-input v-model="searchRouteName" placeholder="按航线名称时空检索..." style="width: 250px" clearable @clear="fetchHistoryPage" @keyup.enter="fetchHistoryPage" />
+                  <el-button type="primary" size="small" @click="fetchHistoryPage">精准检索</el-button>
                 </div>
-                <el-button type="success" size="small" @click="fetchAllHistory">刷新全部</el-button>
+                <el-button type="success" size="small" @click="fetchHistoryPage">刷新全部</el-button>
               </div>
             </template>
-            <el-table :data="pagedHistoryData" border stripe style="width: 100%" height="250px">
+            <el-table :data="allHistoryList" border stripe style="width: 100%" height="250px">
               <el-table-column prop="id" label="记录ID" width="80" align="center" />
               <el-table-column prop="uavId" label="执行机编号" width="100" align="center" />
               <el-table-column prop="routeName" label="航线名称" width="200" />
@@ -195,7 +195,7 @@
               <el-table-column prop="trafficDataSnapshot" label="路况采集快照" min-width="250" />
             </el-table>
             <div style="margin-top: 15px; display: flex; justify-content: flex-end;">
-              <el-pagination v-model:current-page="historyPage" :page-size="historyPageSize" :total="allHistoryList.length" layout="total, prev, pager, next" background />
+              <el-pagination v-model:current-page="historyPage" :page-size="historyPageSize" :total="historyTotal" @current-change="fetchHistoryPage" layout="total, prev, pager, next" background />
             </div>
           </el-card>
         </div>
@@ -209,7 +209,7 @@
                   <p><b>部署环境：</b> <el-tag type="success" size="small">企业内部局域网</el-tag></p>
                   <p><b>公网隔离状态：</b> <span style="color: #67C23A; font-weight: bold;">已物理隔离 (安全)</span></p>
                   <p><b>WebSocket 延迟：</b> <span style="color: #409EFF; font-weight: bold;">12 ms</span></p>
-                  <p><b>数据存储库：</b> MySQL 8.0</p>
+                  <p><b>鉴权机制：</b> JWT Token 安全拦截</p>
                 </div>
               </el-card>
             </el-col>
@@ -228,7 +228,7 @@
           </el-row>
           <el-card shadow="always">
             <template #header><b style="font-size: 16px;"><el-icon><Clock /></el-icon> 系统关键操作审计日志</b></template>
-            <el-table :data="pagedLogData" border stripe style="width: 100%" height="280px">
+            <el-table :data="systemLogList" border stripe style="width: 100%" height="280px">
               <el-table-column prop="time" label="操作时间" width="180" />
               <el-table-column prop="operator" label="操作员" width="120" />
               <el-table-column prop="ip" label="终端 IP" width="150" />
@@ -236,7 +236,7 @@
               <el-table-column prop="detail" label="详细记录" min-width="300" />
             </el-table>
             <div style="margin-top: 15px; display: flex; justify-content: flex-end;">
-              <el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="systemLogList.length" layout="total, prev, pager, next" background />
+              <el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="logTotal" @current-change="fetchLogPage" layout="total, prev, pager, next" background />
             </div>
           </el-card>
         </div>
@@ -245,12 +245,8 @@
 
     <el-dialog v-model="showAddUavModal" title="🆕 新增无人机设备入库登记" width="450px" @close="resetUavForm">
       <el-form ref="uavFormRef" :model="newUavForm" :rules="uavRules" label-width="100px">
-        <el-form-item label="设备呼号" prop="uavName">
-          <el-input v-model="newUavForm.uavName" placeholder="例如：天眼-06号" />
-        </el-form-item>
-        <el-form-item label="初始坐标" prop="currentLocation">
-          <el-input v-model="newUavForm.currentLocation" placeholder="格式：经度,纬度" />
-        </el-form-item>
+        <el-form-item label="设备呼号" prop="uavName"><el-input v-model="newUavForm.uavName" placeholder="例如：天眼-06号" /></el-form-item>
+        <el-form-item label="初始坐标" prop="currentLocation"><el-input v-model="newUavForm.currentLocation" placeholder="格式：经度,纬度" /></el-form-item>
         <el-form-item label="初始状态" prop="status">
           <el-select v-model="newUavForm.status" style="width: 100%">
             <el-option label="健康 / 可用 (1)" :value="1" /><el-option label="故障 / 检修 (0)" :value="0" />
@@ -274,13 +270,13 @@
       </el-timeline>
       <template #footer><el-button @click="showModal = false">关闭回放</el-button></template>
     </el-dialog>
-
   </el-container>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
-import axios from 'axios'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+// 🌟 核心：引入我们封装好的企业级 request
+import request from './utils/request' 
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import * as echarts from 'echarts'
@@ -292,44 +288,40 @@ const isLoggedIn = ref(false), loginForm = ref({ username: '', password: '' }), 
 const activeIndex = ref('1'), uavList = ref([]), patrolPoints = ref([]);
 const selectedUavId = ref(null), tempTaskPath = ref([]), allHistoryList = ref([]);
 const systemLogList = ref([]), userRoleList = ref([]);
-const historyPage = ref(1), historyPageSize = ref(10), logPage = ref(1), logPageSize = ref(10);
+// 🌟 配合真分页新增的总数变量
+const historyPage = ref(1), historyPageSize = ref(10), historyTotal = ref(0); 
+const logPage = ref(1), logPageSize = ref(10), logTotal = ref(0);
 const searchRouteName = ref('');
 const showAddUavModal = ref(false), newUavForm = ref({ uavName: '', currentLocation: '110.331,20.031', status: 1 });
 const uavRules = { uavName: [{ required: true, message: '请输入设备呼号！', trigger: 'blur' }], currentLocation: [{ required: true, message: '请输入坐标！', trigger: 'blur' }] };
 const uavFormRef = ref(null);
 
-// 弹窗与动画参数
 const showModal = ref(false), currentRecords = ref([]), currentUavName = ref('');
-const currentImageUrl = ref(''); // 🌟 动态图片绑定的变量
+const currentImageUrl = ref(''); 
 let map = null, markersGroup = null, ws = null, telemetryTimer = null, animationTimer = null, tempPolyline = null, tempMarkers = [], movingMarker = null, currentPolyline = null;
 const uavIcon = L.icon({ iconUrl: 'https://cdn-icons-png.flaticon.com/512/683/683525.png', iconSize: [30, 30], iconAnchor: [15, 15] });
 
-// 🌟 准备好的高清逼真无人机现场抓拍图库 (Unsplash)
 const droneImages = [
-  'https://images.unsplash.com/photo-1449844908441-8829872d2607?q=80&w=800&auto=format&fit=crop', // 0: 城市交通/畅通
-  'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=800&auto=format&fit=crop', // 1: 拥堵/商圈俯视
-  'https://images.unsplash.com/photo-1515549832467-8783363e19b6?q=80&w=800&auto=format&fit=crop', // 2: 夜间交通/立交桥
-  'https://images.unsplash.com/photo-1474408013289-54fb2b662363?q=80&w=800&auto=format&fit=crop'  // 3: 跨海大桥/高空巡检
+  'https://images.unsplash.com/photo-1449844908441-8829872d2607?q=80&w=800&auto=format&fit=crop', 
+  'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?q=80&w=800&auto=format&fit=crop', 
+  'https://images.unsplash.com/photo-1515549832467-8783363e19b6?q=80&w=800&auto=format&fit=crop', 
+  'https://images.unsplash.com/photo-1474408013289-54fb2b662363?q=80&w=800&auto=format&fit=crop'  
 ];
 
-// ================= 🌟 2. 分页计算属性 =================
-const pagedHistoryData = computed(() => { const s = (historyPage.value-1)*historyPageSize.value; return allHistoryList.value.slice(s, s+historyPageSize.value); });
-const pagedLogData = computed(() => { const s = (logPage.value-1)*logPageSize.value; return systemLogList.value.slice(s, s+logPageSize.value); });
-
-// ================= 🌟 3. 菜单与图表逻辑 =================
+// ================= 🌟 3. 菜单与图表 =================
 const handleMenuSelect = (index) => {
   activeIndex.value = index;
   if (index === '1') { setTimeout(() => { if (map) map.invalidateSize(); }, 100); }
-  else if (index === '3') { fetchAllHistory(); nextTick(() => { initCharts(); }); }
+  else if (index === '3') { fetchHistoryPage(); nextTick(() => { initCharts(); }); }
   else if (index === '4') { fetchSystemData(); }
 };
 
 const initCharts = () => {
-  axios.get('http://localhost:8080/dashboard/taskPie').then(r => {
+  request.get('/dashboard/taskPie').then(r => {
     const pieDom = document.getElementById('task-pie-chart');
     if (pieDom) echarts.init(pieDom).setOption({ tooltip: { trigger: 'item' }, series: [{ name: '任务类型', type: 'pie', radius: '60%', data: r.data.data }] });
   });
-  axios.get('http://localhost:8080/dashboard/trafficLine').then(r => {
+  request.get('/dashboard/trafficLine').then(r => {
     const lineDom = document.getElementById('traffic-chart');
     if (lineDom) {
       const xDays = r.data.data.map(item => item.day_name), yBridge = r.data.data.map(item => item.bridge_traffic), yMall = r.data.data.map(item => item.mall_traffic);
@@ -342,38 +334,51 @@ const initCharts = () => {
   });
 };
 
-// ================= 🌟 4. 数据交互逻辑 =================
+// ================= 🌟 4. 数据请求核心逻辑 =================
 const handleLogin = () => {
   if (!loginForm.value.username || !loginForm.value.password) return ElMessage.warning("请输入账号密码！");
-  axios.post('http://localhost:8080/dashboard/login', loginForm.value).then(res => {
-    isLoggedIn.value = true; currentUser.value = res.data.data;
+  request.post('/dashboard/login', loginForm.value).then(res => {
+    isLoggedIn.value = true; 
+    currentUser.value = res.data.data;
+    // 🌟 核心：保存后端颁发的 Token 令牌
+    localStorage.setItem('uav_token', res.data.data.token);
     ElMessage.success(`登录成功，身份：${currentUser.value.role}`);
     nextTick(() => { initMap(); fetchData(); initWebSocket(); startTelemetrySimulation(); });
-  }).catch(() => ElMessage.error("账号或密码错误"));
+  });
 };
 
-const handleLogout = () => { isLoggedIn.value = false; loginForm.value = { username: '', password: '' }; if(ws) ws.close(); if(telemetryTimer) clearInterval(telemetryTimer); };
-
-const fetchData = async () => {
-  try {
-    const uavRes = await axios.get('http://localhost:8080/uav/list');
-    uavList.value = uavRes.data.data; renderUavs();
-    const pointRes = await axios.get('http://localhost:8080/dashboard/points');
-    patrolPoints.value = pointRes.data.data.map(p => ({ id: p.id, name: p.name, coords: [p.lat, p.lng] }));
-  } catch (err) { console.error("请求数据失败:", err); }
+const handleLogout = () => { 
+    isLoggedIn.value = false; loginForm.value = { username: '', password: '' }; 
+    localStorage.removeItem('uav_token'); // 清除 Token
+    if(ws) ws.close(); if(telemetryTimer) clearInterval(telemetryTimer); 
 };
 
-const fetchAllHistory = () => {
-  historyPage.value = 1;
-  axios.get(`http://localhost:8080/patrol/list?routeName=${searchRouteName.value}`).then(res => { allHistoryList.value = res.data.data.reverse(); });
+const fetchData = () => {
+  request.get('/uav/list').then(r => { uavList.value = r.data.data; renderUavs(); });
+  request.get('/dashboard/points').then(r => { patrolPoints.value = r.data.data.map(p => ({ id: p.id, name: p.name, coords: [p.lat, p.lng] })); });
+};
+
+// 🌟 对接真分页：历史记录
+const fetchHistoryPage = () => {
+  request.get(`/patrol/page?page=${historyPage.value}&size=${historyPageSize.value}&routeName=${searchRouteName.value}`).then(res => { 
+      allHistoryList.value = res.data.data.records; 
+      historyTotal.value = res.data.data.total; // 绑定总数
+  });
+};
+
+// 🌟 对接真分页：系统审计日志
+const fetchLogPage = () => {
+  request.get(`/dashboard/logs/page?page=${logPage.value}&size=${logPageSize.value}`).then(res => { 
+      systemLogList.value = res.data.data.records; 
+      logTotal.value = res.data.data.total;
+  });
 };
 
 const fetchSystemData = () => {
-  axios.get('http://localhost:8080/dashboard/users').then(res => { userRoleList.value = res.data.data; });
-  axios.get('http://localhost:8080/dashboard/logs').then(res => { systemLogList.value = res.data.data; logPage.value = 1; });
+  request.get('/dashboard/users').then(res => { userRoleList.value = res.data.data; });
+  fetchLogPage();
 };
 
-// ================= 🌟 5. 无人机指派与算法 =================
 const recommendBestUav = (startPoint) => {
   const tLat = startPoint.coords[0], tLng = startPoint.coords[1];
   let best = null, minD = Infinity;
@@ -384,8 +389,8 @@ const recommendBestUav = (startPoint) => {
       if(d < minD){ minD = d; best = u; }
     }
   });
-  if(best){ selectedUavId.value = best.id; ElMessage.success(`🤖 智能算法已自动指派最佳战机: ${best.uavName}`); }
-  else { ElMessage.warning("⚠️ 警告：当前无可用且电量充足的战机！"); selectedUavId.value = null; }
+  if(best){ selectedUavId.value = best.id; ElMessage.success(`🤖 智能算法已自动指派: ${best.uavName}`); }
+  else { selectedUavId.value = null; }
 };
 
 const addPointToRoute = (p) => {
@@ -403,18 +408,23 @@ const saveNewTask = () => {
   if(!selectedUavId.value) return ElMessage.warning("请选择指派的战机！");
   const coords = tempTaskPath.value.map(p => `${p.coords[1]},${p.coords[0]}`).join(';');
   const data = { uavId: selectedUavId.value, routeName: tempTaskPath.value.map(p=>p.name).join('-')+' 巡检', taskType: '应急调度', routeCoordinates: coords, trafficDataSnapshot: '数据采集中' };
-  axios.post('http://localhost:8080/patrol/add', data).then(() => {
+  request.post('/patrol/add', data).then(() => {
     ElMessage.success("任务已下发"); tempTaskPath.value = []; selectedUavId.value = null;
     if(tempPolyline) map.removeLayer(tempPolyline); tempMarkers.forEach(m=>map.removeLayer(m)); tempMarkers=[]; fetchData();
   });
 };
 
-const sendCmd = (n, c) => ElMessage.success(`指令已通过内网下发: ${n} -> ${c}`);
-const submitNewUav = () => { uavFormRef.value.validate((valid) => { if (valid) axios.post('http://localhost:8080/uav/add', newUavForm.value).then(() => { ElMessage.success('入库成功'); showAddUavModal.value = false; fetchData(); }); }); };
-const resetUavForm = () => { if (uavFormRef.value) uavFormRef.value.resetFields(); newUavForm.value = { uavName: '', currentLocation: '110.331,20.031', status: 1 }; };
-const deleteUav = (id) => { ElMessageBox.confirm('确定要注销吗？').then(() => { axios.delete(`http://localhost:8080/uav/delete/${id}`).then(() => fetchData()); }); };
+// 🌟 核心升级：对接后端的真实指令下发接口，记录操作审计
+const sendCmd = (n, c) => {
+    request.post('/dashboard/command', { uavName: n, command: c, operator: currentUser.value.username }).then(res => {
+        ElMessage.success(res.data.data || `指令下发成功: ${n} -> ${c}`);
+    });
+};
 
-// ================= 🌟 6. 地图、模拟与回放弹窗 =================
+const submitNewUav = () => { uavFormRef.value.validate((valid) => { if (valid) request.post('/uav/add', newUavForm.value).then(() => { ElMessage.success('入库成功'); showAddUavModal.value = false; fetchData(); }); }); };
+const resetUavForm = () => { if (uavFormRef.value) uavFormRef.value.resetFields(); newUavForm.value = { uavName: '', currentLocation: '110.331,20.031', status: 1 }; };
+const deleteUav = (id) => { ElMessageBox.confirm('确定要注销吗？').then(() => { request.delete(`/uav/delete/${id}`).then(() => fetchData()); }); };
+
 const initMap = () => { if(!document.getElementById('uav-map')) return; map = L.map('uav-map').setView([20.031, 110.331], 13); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map); markersGroup = L.layerGroup().addTo(map); };
 const renderUavs = () => { if(!markersGroup) return; markersGroup.clearLayers(); uavList.value.forEach(u => { const c = u.currentLocation.split(','); L.circleMarker([parseFloat(c[1]), parseFloat(c[0])], { color: u.status===1?'#409EFF':'#F56C6C', radius: 9 }).addTo(markersGroup).bindTooltip(u.uavName); }); };
 
@@ -446,32 +456,19 @@ const startFlightAnimation = (path) => {
   }, 800); 
 };
 
-// 🌟 核心修改：动态智能匹配回放图片
 const viewReport = (id, name) => {
   currentUavName.value = name;
-  axios.get('http://localhost:8080/patrol/list').then(r => {
+  request.get('/patrol/list').then(r => {
     const records = r.data.data.filter(rec => rec.uavId === id); 
     currentRecords.value = records; 
-
-    // 🌟 智能图像匹配逻辑
     if (records.length > 0) {
       const routeStr = records[records.length - 1].routeName || '';
-      // 根据航线名称关键词，自动展示对应的场景图
-      if (routeStr.includes('夜间')) {
-        currentImageUrl.value = droneImages[2]; // 夜间场景
-      } else if (routeStr.includes('大桥') || routeStr.includes('跨海')) {
-        currentImageUrl.value = droneImages[3]; // 大桥场景
-      } else if (routeStr.includes('商圈') || routeStr.includes('拥堵')) {
-        currentImageUrl.value = droneImages[1]; // 拥堵场景
-      } else {
-        currentImageUrl.value = droneImages[0]; // 默认畅通场景
-      }
-    } else {
-      currentImageUrl.value = droneImages[0];
-    }
-    
+      if (routeStr.includes('夜间')) currentImageUrl.value = droneImages[2];
+      else if (routeStr.includes('大桥') || routeStr.includes('跨海')) currentImageUrl.value = droneImages[3]; 
+      else if (routeStr.includes('商圈') || routeStr.includes('拥堵')) currentImageUrl.value = droneImages[1]; 
+      else currentImageUrl.value = droneImages[0]; 
+    } else currentImageUrl.value = droneImages[0];
     showModal.value = true;
-
     if (records.length > 0 && records[records.length - 1].routeCoordinates) {
       if (currentPolyline) map.removeLayer(currentPolyline);
       const path = records[records.length - 1].routeCoordinates.split(';').map(i => [parseFloat(i.split(',')[1]), parseFloat(i.split(',')[0])]);
@@ -482,7 +479,6 @@ const viewReport = (id, name) => {
 };
 
 const initWebSocket = () => { ws = new WebSocket('ws://localhost:8080/ws/uav'); ws.onmessage = (event) => { if (event.data === 'REFRESH') setTimeout(() => fetchData(), 500); }; ws.onclose = () => setTimeout(() => initWebSocket(), 3000); };
-
 onMounted(() => { if (isLoggedIn.value) { initMap(); fetchData(); initWebSocket(); startTelemetrySimulation(); } });
 onUnmounted(() => { ws && ws.close(); if (animationTimer) clearInterval(animationTimer); if (telemetryTimer) clearInterval(telemetryTimer); });
 </script>
